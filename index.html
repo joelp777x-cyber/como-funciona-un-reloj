@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cómo funciona un reloj por dentro</title>
+<style>
+:root{--ink:#f2efe6;--mut:#9aa0ab;--acc:#e8b84a;--card:#14171f}
+*{box-sizing:border-box}
+html,body{margin:0;background:#0b0d12;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:14px 12px 28px}
+h1{font-size:20px;margin:4px 0 2px;text-align:center}
+.sub{margin:0 0 14px;color:var(--mut);font-size:13px;text-align:center}
+.card{width:min(100%,720px);background:radial-gradient(120% 90% at 50% 35%,#1c212c 0%,var(--card) 60%,#0f1218 100%);border-radius:18px;overflow:hidden;box-shadow:0 12px 40px #0008}
+.top{display:flex;justify-content:space-between;padding:12px 16px 0;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+svg{width:100%;height:auto;display:block;touch-action:pan-y;cursor:grab}
+.prog{height:3px;background:#262b36;margin:10px 16px 0;border-radius:3px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--acc)}
+.cap{padding:12px 18px 4px;min-height:120px}
+.cap h2{margin:0 0 6px;font-size:18px;color:var(--acc)}
+.cap p{margin:0;font-size:15px;line-height:1.5}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 14px 6px}
+button{background:#232836;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:14px;cursor:pointer;min-width:44px}
+button:active{transform:scale(.97)}
+button.on{background:var(--acc);color:#111}
+.dots{display:flex;gap:7px;margin-left:auto}
+.dots b{width:9px;height:9px;border-radius:50%;background:#3a4050;display:inline-block;cursor:pointer}
+.dots b.on{background:var(--acc)}
+.read{padding:4px 16px 10px;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.note{padding:0 16px 14px;font-size:11px;color:#6f7685}
+</style>
+</head>
+<body>
+<h1>Cómo funciona un reloj por dentro</h1>
+<p class="sub">Un reloj de péndulo, desarmado paso a paso. Arrastra la figura para girarla.</p>
+<div class="card">
+  <div class="top"><span>Fig. 1 · Reloj de péndulo</span><span id="clock">Tic 0 · 00:00</span></div>
+  <div class="prog"><i id="prog"></i></div>
+  <svg id="fig" viewBox="0 0 640 480" role="img" aria-label="Reloj de péndulo desarmado: esfera, placa frontal, tren de engranajes, ancla y péndulo"></svg>
+  <div class="cap"><h2 id="stepT"></h2><p id="stepB"></p></div>
+  <div class="bar">
+    <button id="play">Pausa</button><button id="prev">◀</button><button id="next">▶</button><button id="snd">Sonido: no</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <div class="read" id="read"></div>
+  <div class="note">Modelo simplificado para entender el mecanismo: proporciones aproximadas, no un plano de fabricación.</div>
+</div>
+<script>
+const D = Math.PI / 180;
+const DUR = 9;
+const SC = 1.35;
+const PAL = {
+  brass: [198, 162, 84], brassD: [150, 118, 60], steel: [170, 178, 190],
+  cream: [238, 230, 206], ink: [28, 28, 32], plateF: [150, 108, 58], plateB: [122, 88, 48]
+};
+const Y = [0, 1, 0];
+const AX3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const CORNERS = [[-88, -118], [88, -118], [88, 118], [-88, 118]];
+const LAYER = [[0, 6], [12, 18], [24, 30]];
+const GEARS = {
+  E: { x: -40.6, z: 25.3, T: 30, Rp: 21.9, L: 0 },
+  A: { x: 16.4, z: -7.6, T: 60, Rp: 43.9, L: 0 },
+  a: { x: 16.4, z: -7.6, T: 10, Rp: 7.3, L: 1 },
+  B: { x: -9.2, z: -51.9, T: 60, Rp: 43.9, L: 1 },
+  b: { x: -9.2, z: -51.9, T: 12, Rp: 8.8, L: 2 },
+  C: { x: 0, z: 0, T: 60, Rp: 43.9, L: 2 }
+};
+const STEPS = [
+  { t: 'El péndulo marca el ritmo', b: 'Pero el tic lo da una rueda de 30 dientes que casi nadie ve. Vamos a abrir el reloj para encontrarla.',
+    cam: { az: -20, el: 24, z: 1, c: [0, 30, -20] }, ex: { dial: 0, front: 0, pend: 0, train: 0 }, hl: null },
+  { t: 'Quitamos la esfera', b: 'Las manecillas van montadas sobre un eje que atraviesa el reloj. Sin esfera se ven el eje y la placa.',
+    cam: { az: -35, el: 28, z: 0.9, c: [0, 40, -10] }, ex: { dial: 1, front: 0, pend: 0, train: 0 }, hl: 'dial' },
+  { t: 'Quitamos la placa de adelante', b: 'Aquí está el tren de engranajes: seis ruedas en tres niveles, cada una con su número de dientes.',
+    cam: { az: 28, el: 34, z: 0.8, c: [0, 50, -10] }, ex: { dial: 1, front: 1, pend: 0, train: 0 }, hl: 'train' },
+  { t: 'Ahora, por detrás', b: 'El péndulo se conecta al ancla por una horquilla, y el ancla empuja la rueda de escape en cada balanceo. Un péndulo de un metro tarda unos 2 segundos en ir y volver.',
+    cam: { az: 160, el: 22, z: 0.8, c: [0, -40, -60] }, ex: { dial: 1, front: 1, pend: 1, train: 0 }, hl: 'pend' },
+  { t: 'La rueda que hace el tic', b: 'La rueda de escape tiene 30 dientes. El ancla la sujeta y la suelta en cada balanceo: medio diente por tic.',
+    cam: { az: -8, el: 30, z: 1.7, c: [-40, 20, 20] }, ex: { dial: 1, front: 1, pend: 0, train: 0 }, hl: 'esc' },
+  { t: 'La cadena de reducción', b: 'De la rueda de escape a la manecilla de minutos: 30 con 60, 10 con 60 y 12 con 60. Eso da 60 a 1.',
+    cam: { az: 45, el: 40, z: 0.85, c: [0, 25, 0] }, ex: { dial: 1, front: 1, pend: 0, train: 1 }, hl: 'train' },
+  { t: 'Cerramos', b: 'Cada minuto son 60 tics y una vuelta de la rueda de escape. Próxima pregunta: ¿por qué este reloj se adelanta cuando hace frío?',
+    cam: { az: -20, el: 24, z: 1, c: [0, 30, -20] }, ex: { dial: 0, front: 0, pend: 0, train: 0 }, hl: null }
+];
+const TOTAL = STEPS.length * DUR;
+
+const svg = document.getElementById('fig');
+const $ = (id) => document.getElementById(id);
+let T = 0, playing = true, lastN = 0, curStep = -1, sndOn = false, AC = null;
+let userAz = 0, userEl = 0, polys = [], HI = false;
+const CUR = { az: -20 * D, el: 24 * D, z: 1, c: [0, 30, -20], ex: { dial: 0, front: 0, pend: 0, train: 0 } };
+let V = [0, 0, 1], R = [1, 0, 0], U = [0, 1, 0], CEN = [0, 30, -20], ZM = 1;
+
+function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function mul(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+const LIGHT = norm([-0.45, 0.6, 0.66]);
+
+function setView(az, el) {
+  const sa = Math.sin(az), ca = Math.cos(az), se = Math.sin(el), ce = Math.cos(el);
+  R = [ca, 0, -sa];
+  U = [-sa * se, ce, -ca * se];
+  V = [sa * ce, se, ca * ce];
+}
+function proj(p) {
+  const q = sub(p, CEN);
+  return [320 + ZM * SC * dot(q, R), 250 - ZM * SC * dot(q, U), dot(q, V)];
+}
+function shade(c, k, hi) {
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v * k + (hi ? 40 : 0))));
+  return `rgb(${f(c[0])},${f(c[1])},${f(c[2])})`;
+}
+function face(pts, n, col) {
+  if (dot(n, V) <= 0) return;
+  let cx = 0, cy = 0, cz = 0;
+  for (const p of pts) { cx += p[0]; cy += p[1]; cz += p[2]; }
+  const m = pts.length;
+  const k = 0.42 + 0.58 * Math.max(0, dot(n, LIGHT));
+  let s = '';
+  for (const p of pts) { const q = proj(p); s += q[0].toFixed(1) + ',' + q[1].toFixed(1) + ' '; }
+  polys.push([dot(sub([cx / m, cy / m, cz / m], CEN), V), `<polygon points="${s.trim()}" fill="${shade(col, k, HI)}"/>`]);
+}
+// Caja orientada: centro, tres ejes unitarios y semilongitudes.
+function box(c, ax, h, col) {
+  for (let k = 0; k < 3; k++) {
+    const i = (k + 1) % 3, j = (k + 2) % 3;
+    for (const s of [-1, 1]) {
+      const fc = add(c, mul(ax[k], s * h[k]));
+      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => add(fc, add(mul(ax[i], a * h[i]), mul(ax[j], b * h[j]))));
+      face(pts, mul(ax[k], s), col);
+    }
+  }
+}
+// Cilindro con eje vertical (Y).
+function cylY(cx, cz, r, y0, y1, col, N = 24) {
+  const ring = [];
+  for (let i = 0; i < N; i++) { const a = i / N * 2 * Math.PI; ring.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); }
+  face(ring.map(([x, z]) => [x, y1, z]), [0, 1, 0], col);
+  face(ring.map(([x, z]) => [x, y0, z]), [0, -1, 0], col);
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N, [ax, az] = ring[i], [bx, bz] = ring[j];
+    const n = norm([(ax + bx) / 2 - cx, 0, (az + bz) / 2 - cz]);
+    face([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], n, col);
+  }
+}
+// Varilla entre dos puntos, con sección w × h.
+function beam(a, b, w, h, col) {
+  const d = sub(b, a), L = Math.hypot(d[0], d[1], d[2]);
+  const ax1 = mul(d, 1 / L);
+  let ax2 = cross(ax1, Y);
+  const l2 = Math.hypot(ax2[0], ax2[1], ax2[2]);
+  if (l2 < 1e-6) ax2 = [1, 0, 0]; else ax2 = mul(ax2, 1 / l2);
+  const ax3 = cross(ax1, ax2);
+  box(mul(add(a, b), 0.5), [ax1, ax2, ax3], [L / 2, w / 2, h / 2], col);
+}
+// Rueda dentada en plano XZ, entre y0 e y1.
+function gear(g, ph, y0, y1, col) {
+  const T = g.T, p = 2 * Math.PI / T, Ro = g.Rp + 2.3, Rr = g.Rp - 2.3;
+  const P = [];
+  for (let k = 0; k < T; k++) {
+    const b = ph + k * p;
+    P.push([g.x + Rr * Math.sin(b - 0.5 * p), g.z + Rr * Math.cos(b - 0.5 * p)]);
+    P.push([g.x + Ro * Math.sin(b - 0.22 * p), g.z + Ro * Math.cos(b - 0.22 * p)]);
+    P.push([g.x + Ro * Math.sin(b + 0.22 * p), g.z + Ro * Math.cos(b + 0.22 * p)]);
+  }
+  const N = P.length;
+  face(P.map(([x, z]) => [x, y1, z]), [0, 1, 0], col);
+  face(P.map(([x, z]) => [x, y0, z]), [0, -1, 0], col);
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N, [ax, az] = P[i], [bx, bz] = P[j];
+    const n = norm([(ax + bx) / 2 - g.x, 0, (az + bz) / 2 - g.z]);
+    face([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], n, col);
+  }
+}
+// Ángulo de la rueda de escape en grados: un tic cada segundo, medio diente por tic (6°).
+function escAngle() {
+  const n = Math.floor(T), f = T - n;
+  if (n < 1) return 0;
+  const e = 1 - Math.pow(1 - Math.min(1, f / 0.18), 3);
+  return 6 * (n - 1 + e);
+}
+
+function build() {
+  const ex = CUR.ex, d = 120 * ex.dial, fo = 60 * ex.front, yT = 25 * ex.train, po = -70 * ex.pend;
+  const hl = STEPS[curStep < 0 ? 0 : curStep].hl;
+  const th = escAngle();
+
+  HI = hl === 'back';
+  box([0, -11, 0], AX3, [100, 3, 130], PAL.plateB);
+  for (const [x, z] of CORNERS) cylY(x, z, 5.5, -8, 36 + fo, PAL.brassD, 16);
+
+  HI = hl === 'front';
+  box([0, 39 + fo, 0], AX3, [100, 3, 130], PAL.plateF);
+  for (const [x, z] of CORNERS) cylY(x, z, 3.2, 42 + fo, 43.4 + fo, PAL.steel, 12);
+
+  HI = hl === 'dial';
+  cylY(0, 0, 98, 52 + d, 56 + d, PAL.cream, 64);
+  for (let i = 0; i < 60; i++) {
+    const a = i * 6 * D, maj = i % 5 === 0;
+    const r = maj ? 84 : 87.5, len = maj ? 4.6 : 2.2, w = maj ? 0.9 : 0.5;
+    const rad = [Math.sin(a), 0, Math.cos(a)], tan = [Math.cos(a), 0, -Math.sin(a)];
+    box([r * rad[0], 56.45 + d, r * rad[2]], [rad, Y, tan], [len, 0.4, w], PAL.ink);
+  }
+  cylY(0, 0, 4.5, 56 + d, 62 + d, PAL.steel, 20);
+  const pm = th / 60 * D, ph = pm / 12;
+  const dm = [Math.sin(pm), 0, Math.cos(pm)], tm = [Math.cos(pm), 0, -Math.sin(pm)];
+  box(add([0, 59.6 + d, 0], mul(dm, 42)), [dm, Y, tm], [42, 1, 1.6], PAL.ink);
+  const dh = [Math.sin(ph), 0, Math.cos(ph)], th2 = [Math.cos(ph), 0, -Math.sin(ph)];
+  box(add([0, 57.8 + d, 0], mul(dh, 28)), [dh, Y, th2], [28, 1, 2.4], PAL.ink);
+
+  // Tren de engranajes: 60 a 1 desde el escape hasta el minutero.
+  const rot = { E: th * D, A: -th * D / 2, a: -th * D / 2, B: th * D / 12, b: th * D / 12, C: -th * D / 60 };
+  for (const key of ['A', 'a', 'B', 'b', 'C', 'E']) {
+    const g = GEARS[key], [y0, y1] = LAYER[g.L].map((v) => v + yT);
+    HI = hl === (key === 'E' ? 'esc' : 'train');
+    gear(g, rot[key], y0, y1, (key === 'E' || key === 'C') ? PAL.brass : PAL.brassD);
+  }
+  HI = hl === 'train';
+  cylY(GEARS.A.x, GEARS.A.z, 2.6, -8, 20 + yT, PAL.steel, 12);
+  cylY(GEARS.B.x, GEARS.B.z, 2.6, 10 + yT, 32 + yT, PAL.steel, 12);
+  cylY(GEARS.C.x, GEARS.C.z, 2.6, 22 + yT, 56 + d, PAL.steel, 12);
+  HI = hl === 'esc';
+  cylY(GEARS.E.x, GEARS.E.z, 2.6, -8, 8 + yT, PAL.steel, 12);
+
+  // Escape y péndulo.
+  const al = 3 * D * Math.sin(Math.PI * T), thP = 4.5 * D * Math.sin(Math.PI * T);
+  const Sp = [-40.6, -22 + po, -40];
+  const sn = Math.sin(thP), cs = Math.cos(thP);
+  const bob = [Sp[0] + 120 * sn, -22 + po, Sp[2] - 120 * cs];
+  const rodP = [Sp[0] + 22 * sn, -22 + po, Sp[2] - 22 * cs];
+  const A0 = [-40.6, 3 + po, -8.7];
+  const arm = [-40.6 + 9.6 * Math.sin(al), 3 + po, -8.7 + 9.6 * Math.cos(al)];
+  HI = hl === 'esc';
+  cylY(-40.6, -8.7, 2.6, -4 + po, 9 + po, PAL.steel, 16);
+  beam(A0, arm, 2.2, 3, PAL.steel);
+  box(arm, AX3, [2.6, 2.6, 1.4], PAL.brass);
+  HI = hl === 'pend';
+  beam(Sp, bob, 2.4, 2.4, PAL.steel);
+  beam(A0, rodP, 2.2, 2.2, PAL.steel);
+  cylY(bob[0], bob[2], 16, bob[1] - 6, bob[1] + 6, PAL.brass, 28);
+}
+
+function draw() {
+  polys = [];
+  setView(CUR.az, CUR.el);
+  ZM = CUR.z;
+  CEN = CUR.c;
+  build();
+  polys.sort((p, q) => p[0] - q[0]);
+  svg.innerHTML = '<g stroke="#07080a" stroke-opacity=".5" stroke-width=".6" stroke-linejoin="round">' + polys.map((p) => p[1]).join('') + '</g>';
+}
+
+function caption() {
+  const S = STEPS[curStep];
+  $('stepT').textContent = S.t;
+  $('stepB').textContent = S.b;
+  [...$('dots').children].forEach((el, i) => el.classList.toggle('on', i === curStep));
+}
+function status() {
+  const n = Math.floor(T), mm = String(Math.floor(n / 60) % 100).padStart(2, '0'), ss = String(n % 60).padStart(2, '0');
+  $('clock').textContent = `Tic ${n} · ${mm}:${ss}`;
+  $('prog').style.width = (T % TOTAL / TOTAL * 100).toFixed(2) + '%';
+  const th = escAngle();
+  $('read').textContent = `Rueda de escape: ${(th / 360).toFixed(2)} vueltas · minutero: ${(th / 60).toFixed(1)}° · péndulo: ${(4.5 * Math.sin(Math.PI * T)).toFixed(1)}°`;
+}
+function currentStep() { return Math.floor((T % TOTAL) / DUR); }
+function goTo(i) { T = i * DUR + 0.01; lastN = Math.floor(T); curStep = -1; }
+function click() {
+  if (!AC) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = 'square';
+  o.frequency.value = 1700;
+  g.gain.setValueAtTime(0.0001, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.25, AC.currentTime + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + 0.04);
+  o.connect(g).connect(AC.destination);
+  o.start();
+  o.stop(AC.currentTime + 0.05);
+}
+
+const CAMFLAG = { az: 0, el: 0 };
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (playing) T += dt;
+  const n = Math.floor(T);
+  if (n > lastN) { if (playing && sndOn) click(); lastN = n; } else if (n < lastN) lastN = n;
+  const si = currentStep();
+  if (si !== curStep) { curStep = si; caption(); }
+  const S = STEPS[si];
+  const k = 1 - Math.exp(-dt / 0.6);
+  userAz *= Math.exp(-dt / 1.2);
+  userEl *= Math.exp(-dt / 1.2);
+  CUR.az += (S.cam.az * D + userAz - CUR.az) * k;
+  CUR.el += (S.cam.el * D + userEl - CUR.el) * k;
+  CUR.z += (S.cam.z - CUR.z) * k;
+  for (let i = 0; i < 3; i++) CUR.c[i] += (S.cam.c[i] - CUR.c[i]) * k;
+  for (const key in CUR.ex) CUR.ex[key] += (S.ex[key] - CUR.ex[key]) * k;
+  draw();
+  status();
+  requestAnimationFrame(frame);
+}
+
+// Controles.
+STEPS.forEach((_, i) => {
+  const b = document.createElement('b');
+  b.title = 'Paso ' + (i + 1);
+  b.onclick = () => goTo(i);
+  $('dots').appendChild(b);
+});
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pausa' : 'Reproducir'; };
+$('prev').onclick = () => goTo((currentStep() - 1 + STEPS.length) % STEPS.length);
+$('next').onclick = () => goTo((currentStep() + 1) % STEPS.length);
+$('snd').onclick = () => {
+  sndOn = !sndOn;
+  if (sndOn && !AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+  $('snd').textContent = 'Sonido: ' + (sndOn ? 'sí' : 'no');
+  $('snd').classList.toggle('on', sndOn);
+};
+window.addEventListener('keydown', (e) => {
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); }
+  if (e.key === 'ArrowRight') $('next').click();
+  if (e.key === 'ArrowLeft') $('prev').click();
+});
+let drag = null;
+svg.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; svg.setPointerCapture(e.pointerId); });
+svg.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  userAz += (e.clientX - drag.x) * 0.006;
+  userEl = Math.max(-0.5, Math.min(0.5, userEl + (e.clientY - drag.y) * 0.004));
+  drag = { x: e.clientX, y: e.clientY };
+});
+const endDrag = () => { drag = null; };
+svg.addEventListener('pointerup', endDrag);
+svg.addEventListener('pointercancel', endDrag);
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

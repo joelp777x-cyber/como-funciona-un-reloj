@@ -1,0 +1,55 @@
+name: render
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'tsconfig.json'
+      - 'remotion.config.ts'
+      - '.github/workflows/render.yml'
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Dependencias de Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg libnss3 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 \
+            libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 || true
+          for p in libatk1.0-0 libatk1.0-0t64 libatk-bridge2.0-0 libcups2 \
+                   libcups2t64 libasound2 libasound2t64; do
+            sudo apt-get install -y --no-install-recommends "$p" || true
+          done
+
+      - run: npm install --no-audit --no-fund
+
+      - name: Tipos (no bloquea, deja el log)
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      - name: Render
+        run: npx remotion render src/index.ts Reloj out/como-funciona-un-reloj.mp4 --concurrency=4 --image-format=jpeg
+
+      - name: Comprobar el MP4
+        run: |
+          ls -lh out
+          ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration -of default=nw=1 out/como-funciona-un-reloj.mp4
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: como-funciona-un-reloj-${{ github.run_number }}
+          path: out/*.mp4
+          if-no-files-found: warn
